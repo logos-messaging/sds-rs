@@ -629,3 +629,64 @@ fn releases_what_waits_on_a_message_from_before_the_start_point() {
     assert_eq!(ready_ids(&events), ["d2"]);
     assert_eq!(carol.history(), ["d1", "d2"]);
 }
+
+fn restart(mut channel: Channel, participant_id: &str) -> Channel {
+    let state = channel.state();
+    let log = std::mem::take(channel.storage_mut());
+    Channel::restore(Config::new(participant_id, CHANNEL_ID), log, state).unwrap()
+}
+
+#[test]
+fn restores_what_the_channel_held() {
+    let mut alice = channel("alice");
+    let mut bob = channel("bob");
+    send(&mut alice, "m1", 1000);
+    let m2 = send(&mut alice, "m2", 2000);
+    send(&mut bob, "b1", 3000);
+    bob.receive(m2, None, 3000).unwrap();
+    let state = bob.state();
+
+    let bob = restart(bob, "bob");
+
+    assert_eq!(bob.state(), state);
+    assert_eq!(bob.history(), ["b1"]);
+}
+
+#[test]
+fn a_restored_channel_resends_what_was_not_acknowledged() {
+    let mut alice = channel("alice");
+    let record = send(&mut alice, "m1", 0);
+
+    let mut alice = restart(alice, "alice");
+    let events = alice.tick(MINUTE_MS, &mut rng());
+
+    assert!(events.contains(&Event::Resend(record)));
+}
+
+#[test]
+fn a_restored_channel_releases_what_waited_once_its_dependency_arrives() {
+    let mut alice = channel("alice");
+    let mut bob = channel("bob");
+    let m1 = send(&mut alice, "m1", 1000);
+    let m2 = send(&mut alice, "m2", 2000);
+    bob.receive(m2, None, 2000).unwrap();
+
+    let mut bob = restart(bob, "bob");
+    let events = bob.receive(m1, None, 3000).unwrap();
+
+    assert_eq!(ready_ids(&events), ["m1", "m2"]);
+}
+
+#[test]
+fn a_restored_channel_releases_a_message_naming_its_own() {
+    let mut alice = channel("alice");
+    let mut bob = channel("bob");
+    let b1 = send(&mut bob, "b1", 1000);
+    alice.receive(b1, None, 1000).unwrap();
+    let a1 = send(&mut alice, "a1", 2000);
+
+    let mut bob = restart(bob, "bob");
+    let events = bob.receive(a1, None, 2000).unwrap();
+
+    assert_eq!(ready_ids(&events), ["a1"]);
+}

@@ -4,7 +4,10 @@ use crate::header::{Header, HistoryEntry};
 use crate::record::SDSRecord;
 use crate::storage::Storage;
 
+/// A received message waiting for its causal dependencies.
+#[derive(Clone, Debug, PartialEq)]
 pub struct PendingDelivery {
+    /// The record's header, less the history entries a start point counts as delivered.
     pub header: Header,
     pub lamport_timestamp: u64,
     pub record: SDSRecord,
@@ -18,6 +21,16 @@ pub struct IncomingBuffer {
 }
 
 impl IncomingBuffer {
+    pub fn from_pending(pending: Vec<PendingDelivery>) -> Self {
+        Self {
+            pending: pending.into(),
+        }
+    }
+
+    pub fn pending(&self) -> Vec<PendingDelivery> {
+        self.pending.iter().cloned().collect()
+    }
+
     pub fn contains(&self, message_id: &str) -> bool {
         self.pending
             .iter()
