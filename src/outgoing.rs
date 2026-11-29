@@ -9,12 +9,14 @@ use crate::record::SDSRecord;
 // Possibly-acknowledged messages have likely reached someone, so unacknowledged ones resend first.
 const POSSIBLY_ACKED_RESEND_FACTOR: u64 = 2;
 
-struct PendingSend {
-    message_id: String,
-    record: SDSRecord,
-    last_sent_ms: u64,
-    resend_count: u32,
-    bloom_ackers: HashSet<String>,
+/// A sent message not yet acknowledged, resent until it is or its attempts run out.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PendingSend {
+    pub message_id: String,
+    pub record: SDSRecord,
+    pub last_sent_ms: u64,
+    pub resend_count: u32,
+    pub bloom_ackers: HashSet<String>,
 }
 
 impl PendingSend {
@@ -46,6 +48,14 @@ pub struct OutgoingBuffer {
 }
 
 impl OutgoingBuffer {
+    pub fn from_pending(pending: Vec<PendingSend>) -> Self {
+        Self { pending }
+    }
+
+    pub fn pending(&self) -> Vec<PendingSend> {
+        self.pending.clone()
+    }
+
     pub fn add(&mut self, message_id: String, record: SDSRecord, now_ms: u64) {
         self.pending.push(PendingSend {
             message_id,
