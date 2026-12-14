@@ -35,6 +35,18 @@ A participant joining a channel that already has history sets `config.start` to 
 
 Pick a message every participant delivers before sending anything the joiner is to receive. A message whose history lists older IDs without naming the start point waits for them as usual. A history lists messages with equal timestamps by ID, so one stamped with the start point's own timestamp and a greater ID is listed after it: it is waited for, though never released.
 
+## Restoring a channel
+
+A channel lives in memory. A participant that restarts keeps it by keeping two things: its log, the `Storage` the channel was built with, which `storage_mut` reaches, and the `ChannelState` that `state` copies. The state is the clock, the IDs the bloom filter acknowledges, the messages sent but not yet acknowledged, and the messages waiting for their dependencies. Like a record, it has no encoding of its own: its parts are plain fields for the caller to store.
+
+```rust
+let state = channel.state();
+// After the restart, from the log and the state stored together:
+let channel = Channel::restore(config, storage, state)?;
+```
+
+Store the log and the state at the same moment. Without its log a participant never releases a message that names one of its own, since it ignores its own messages when they come back. Repair and the sync timer start afresh: the next tick schedules requests for missing messages again, and may sync at once.
+
 ## Interoperability
 
 To interoperate, a caller encodes a record as the spec's protobuf `Message`. The spec leaves the hash functions open, so this crate defines them below. Any implementation joining the same channel must use the same hashes and the same `bloom_capacity`, `bloom_error_rate` and SDS-R settings, and list a causal history oldest first, an order the spec leaves open but a start point relies on.

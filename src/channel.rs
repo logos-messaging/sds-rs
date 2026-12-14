@@ -6,7 +6,7 @@ use crate::error::Error;
 use crate::event::{Event, IgnoreReason, LossReason};
 use crate::header::{Header, HistoryEntry};
 use crate::incoming::{has_dependencies, IncomingBuffer, PendingDelivery};
-use crate::outgoing::OutgoingBuffer;
+use crate::outgoing::{OutgoingBuffer, PendingSend};
 use crate::record::SDSRecord;
 use crate::repair::Repair;
 use crate::storage::{InMemoryStorage, LogEntry, Storage};
@@ -15,6 +15,16 @@ pub struct OutgoingMessage {
     pub message_id: String,
     pub content: Vec<u8>,
     pub retrieval_hint: Option<Vec<u8>>,
+}
+
+/// What a channel holds outside its log, for [`Channel::restore`] to take back.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChannelState {
+    pub lamport_timestamp: u64,
+    /// Recently received message IDs, oldest first, that outgoing bloom filters acknowledge.
+    pub bloom_filter_ids: Vec<String>,
+    pub pending_sends: Vec<PendingSend>,
+    pub pending_deliveries: Vec<PendingDelivery>,
 }
 
 /// One participant's view of one SDS channel.
@@ -62,6 +72,33 @@ impl<S: Storage> Channel<S> {
             last_sent_ms: 0,
             sync_jitter_ms: 0,
         })
+    }
+
+    /// Rebuilds a channel from its log and the state [`Channel::state`] copied. Repair and sync
+    /// timing start afresh: the next tick schedules requests for missing messages again, and may
+    /// sync at once.
+    pub fn restore(config: Config, storage: S, state: ChannelState) -> Result<Self, Error> {
+        let mut channel = Self::with_storage(config, storage)?;
+        channel.lamport_timestamp = state.lamport_timestamp;
+        for message_id in &state.bloom_filter_ids {
+            channel.bloom.insert(message_id);
+        }
+        channel.outgoing = OutgoingBuffer::from_pending(state.pending_sends);
+        channel.incoming = IncomingBuffer::from_pending(state.pending_deliveries);
+        Ok(channel)
+    }
+
+    pub fn state(&self) -> ChannelState {
+        ChannelState {
+            lamport_timestamp: self.lamport_timestamp,
+            bloom_filter_ids: self.bloom.recent_ids(),
+            pending_sends: self.outgoing.pending(),
+            pending_deliveries: self.incoming.pending(),
+        }
+    }
+
+    pub fn storage_mut(&mut self) -> &mut S {
+        &mut self.storage
     }
 
     /// Message IDs in the local log, oldest first.

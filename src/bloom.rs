@@ -88,6 +88,10 @@ impl RollingBloomFilter {
         self.filter.as_bytes()
     }
 
+    pub fn recent_ids(&self) -> Vec<String> {
+        self.recent_ids.iter().cloned().collect()
+    }
+
     // Keeping the newest half means peers still see recent acks right after a roll.
     fn roll(&mut self) {
         while self.recent_ids.len() > self.capacity / 2 {

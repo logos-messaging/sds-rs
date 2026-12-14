@@ -11,10 +11,12 @@ mod record;
 mod repair;
 mod storage;
 
-pub use channel::{Channel, OutgoingMessage};
+pub use channel::{Channel, ChannelState, OutgoingMessage};
 pub use config::{Config, RepairConfig, StartPoint};
 pub use error::Error;
 pub use event::{Event, IgnoreReason, LossReason};
 pub use header::{Header, HistoryEntry};
+pub use incoming::PendingDelivery;
+pub use outgoing::PendingSend;
 pub use record::SDSRecord;
 pub use storage::{InMemoryStorage, LogEntry, Storage};
