@@ -352,6 +352,29 @@ fn sync_messages_are_not_logged() {
 }
 
 #[test]
+fn reports_what_a_sync_names_and_this_participant_lacks() {
+    let mut alice = channel("alice");
+    let mut bob = channel("bob");
+    let mut carol = channel("carol");
+    carol
+        .receive(send(&mut alice, "m1", 1000), None, 1000)
+        .unwrap();
+    let sync = sync_record(&carol.tick(1000 + MINUTE_MS, &mut rng()));
+
+    let events = bob.receive(sync.clone(), None, 1000 + MINUTE_MS).unwrap();
+
+    let [Event::SyncNamesMissing {
+        sync_id,
+        missing_dependencies,
+    }] = events.as_slice()
+    else {
+        panic!("expected one SyncNamesMissing, got {events:?}");
+    };
+    assert_eq!(sync_id, &sync.header.message_id);
+    assert_eq!(ids(missing_dependencies), ["m1"]);
+}
+
+#[test]
 fn delivers_ephemeral_messages_without_logging() {
     let alice = channel("alice");
     let mut bob = channel("bob");

@@ -196,6 +196,7 @@ impl<S: Storage> Channel<S> {
         if !has_content(&record) {
             let missing = self.incoming.missing_dependencies(&header, &self.storage);
             self.request_repairs(&missing, now_ms);
+            events.extend(sync_names_missing(header.message_id, missing));
             return Ok(events);
         }
 
@@ -476,6 +477,13 @@ fn has_content(record: &SDSRecord) -> bool {
         .content
         .as_ref()
         .is_some_and(|content| !content.is_empty())
+}
+
+fn sync_names_missing(sync_id: String, missing_dependencies: Vec<HistoryEntry>) -> Option<Event> {
+    (!missing_dependencies.is_empty()).then_some(Event::SyncNamesMissing {
+        sync_id,
+        missing_dependencies,
+    })
 }
 
 // A sync carries no message, so is never reported.
