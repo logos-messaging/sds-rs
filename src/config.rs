@@ -9,6 +9,7 @@ const DEFAULT_MAX_RESEND_ATTEMPTS: u32 = 5;
 const DEFAULT_BLOOM_ACKS_REQUIRED: usize = 2;
 const DEFAULT_SYNC_INTERVAL_MS: u64 = 30_000;
 const DEFAULT_DEPENDENCY_TIMEOUT_MS: u64 = 600_000;
+const DEFAULT_RETRIEVAL_BACKOFF_MS: u64 = 30_000;
 const DEFAULT_MAX_INCOMING_BUFFER: usize = 500;
 // Leaves room under a 150 KiB Logos Delivery message for the header and what wraps it.
 const DEFAULT_MAX_CONTENT_SIZE: usize = 128 * 1024;
@@ -31,6 +32,9 @@ pub struct Config {
     pub bloom_acks_required: usize,
     pub sync_interval_ms: u64,
     pub dependency_timeout_ms: u64,
+    /// How long a missing message with a retrieval hint waits to be reported again. Each report
+    /// doubles the wait.
+    pub retrieval_backoff_ms: u64,
     pub max_incoming_buffer: usize,
     pub max_content_size: usize,
     pub repair: Option<RepairConfig>,
@@ -68,6 +72,7 @@ impl Config {
             bloom_acks_required: DEFAULT_BLOOM_ACKS_REQUIRED,
             sync_interval_ms: DEFAULT_SYNC_INTERVAL_MS,
             dependency_timeout_ms: DEFAULT_DEPENDENCY_TIMEOUT_MS,
+            retrieval_backoff_ms: DEFAULT_RETRIEVAL_BACKOFF_MS,
             max_incoming_buffer: DEFAULT_MAX_INCOMING_BUFFER,
             max_content_size: DEFAULT_MAX_CONTENT_SIZE,
             repair: Some(RepairConfig::default()),

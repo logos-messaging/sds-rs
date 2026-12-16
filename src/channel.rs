@@ -9,6 +9,7 @@ use crate::incoming::{has_dependencies, IncomingBuffer, PendingDelivery};
 use crate::outgoing::{OutgoingBuffer, PendingSend};
 use crate::record::SDSRecord;
 use crate::repair::Repair;
+use crate::retrieval::Retrieval;
 use crate::storage::{InMemoryStorage, LogEntry, Storage};
 
 pub struct OutgoingMessage {
@@ -37,6 +38,7 @@ pub struct Channel<S: Storage = InMemoryStorage> {
     outgoing: OutgoingBuffer,
     incoming: IncomingBuffer,
     repair: Option<Repair>,
+    retrieval: Retrieval,
     last_activity_ms: u64,
     last_sent_ms: u64,
     sync_jitter_ms: u64,
@@ -59,6 +61,7 @@ impl<S: Storage> Channel<S> {
             .start
             .as_ref()
             .map_or(0, |start| start.lamport_timestamp);
+        let retrieval = Retrieval::new(config.retrieval_backoff_ms, config.dependency_timeout_ms);
         Ok(Self {
             bloom: RollingBloomFilter::new(config.bloom_capacity, config.bloom_error_rate),
             bloom_hash_count: hash_count_for(config.bloom_capacity, config.bloom_error_rate),
@@ -68,15 +71,16 @@ impl<S: Storage> Channel<S> {
             outgoing: OutgoingBuffer::default(),
             incoming: IncomingBuffer::default(),
             repair,
+            retrieval,
             last_activity_ms: 0,
             last_sent_ms: 0,
             sync_jitter_ms: 0,
         })
     }
 
-    /// Rebuilds a channel from its log and the state [`Channel::state`] copied. Repair and sync
-    /// timing start afresh: the next tick schedules requests for missing messages again, and may
-    /// sync at once.
+    /// Rebuilds a channel from its log and the state [`Channel::state`] copied. Repair, retrieval
+    /// and sync timing start afresh: the next tick schedules requests for missing messages again,
+    /// reports them for retrieval, and may sync at once.
     pub fn restore(config: Config, storage: S, state: ChannelState) -> Result<Self, Error> {
         let mut channel = Self::with_storage(config, storage)?;
         channel.lamport_timestamp = state.lamport_timestamp;
@@ -170,6 +174,7 @@ impl<S: Storage> Channel<S> {
         if let Some(repair) = &mut self.repair {
             repair.on_message_received(&header.message_id);
         }
+        self.retrieval.on_message_received(&header.message_id);
         if header.sender_id == self.config.participant_id {
             return Ok(ignored(&record, IgnoreReason::Own).into_iter().collect());
         }
@@ -195,8 +200,7 @@ impl<S: Storage> Channel<S> {
         self.skip_history_before_start(&mut header);
         if !has_content(&record) {
             let missing = self.incoming.missing_dependencies(&header, &self.storage);
-            self.request_repairs(&missing, now_ms);
-            events.extend(sync_names_missing(header.message_id, missing));
+            events.extend(retrieve(self.request_missing(&missing, now_ms)));
             return Ok(events);
         }
 
@@ -320,12 +324,13 @@ impl<S: Storage> Channel<S> {
         let missing_dependencies = self
             .incoming
             .missing_dependencies(&delivery.header, &self.storage);
-        self.request_repairs(&missing_dependencies, now_ms);
+        let to_retrieve = self.request_missing(&missing_dependencies, now_ms);
         let mut events = vec![Event::MessageBuffered {
             message_id: delivery.header.message_id.clone(),
             missing_dependencies,
             buffered_dependencies: self.incoming.buffered_dependencies(&delivery.header),
         }];
+        events.extend(retrieve(to_retrieve));
         if let Some(message_id) = self.incoming.add(delivery, self.config.max_incoming_buffer) {
             events.push(Event::Lost {
                 message_id,
@@ -381,23 +386,29 @@ impl<S: Storage> Channel<S> {
         }
     }
 
-    fn request_repairs(&mut self, missing: &[HistoryEntry], now_ms: u64) {
+    // Returns the entries reported for retrieval for the first time.
+    fn request_missing(&mut self, missing: &[HistoryEntry], now_ms: u64) -> Vec<HistoryEntry> {
         if let Some(repair) = &mut self.repair {
             repair.request_missing(missing, now_ms);
         }
+        self.retrieval.track(missing, now_ms)
     }
 
     fn sweep_incoming(&mut self, now_ms: u64) -> Vec<Event> {
+        let mut to_retrieve = self.retrieval.take_due(now_ms);
         let missing = self.incoming.all_missing_dependencies(&self.storage);
-        self.request_repairs(&missing, now_ms);
-        self.incoming
+        to_retrieve.extend(self.request_missing(&missing, now_ms));
+        let mut events: Vec<Event> = self
+            .incoming
             .expire(now_ms, self.config.dependency_timeout_ms)
             .into_iter()
             .map(|message_id| Event::Lost {
                 message_id,
                 reason: LossReason::Expired,
             })
-            .collect()
+            .collect();
+        events.extend(retrieve(to_retrieve));
+        events
     }
 
     fn sweep_repair_responses(&mut self, now_ms: u64) -> Vec<Event> {
@@ -479,11 +490,8 @@ fn has_content(record: &SDSRecord) -> bool {
         .is_some_and(|content| !content.is_empty())
 }
 
-fn sync_names_missing(sync_id: String, missing_dependencies: Vec<HistoryEntry>) -> Option<Event> {
-    (!missing_dependencies.is_empty()).then_some(Event::SyncNamesMissing {
-        sync_id,
-        missing_dependencies,
-    })
+fn retrieve(entries: Vec<HistoryEntry>) -> Option<Event> {
+    (!entries.is_empty()).then_some(Event::Retrieve(entries))
 }
 
 // A sync carries no message, so is never reported.

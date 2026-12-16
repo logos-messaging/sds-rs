@@ -9,6 +9,7 @@ mod incoming;
 mod outgoing;
 mod record;
 mod repair;
+mod retrieval;
 mod storage;
 
 pub use channel::{Channel, ChannelState, OutgoingMessage};
