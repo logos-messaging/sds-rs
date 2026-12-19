@@ -92,7 +92,8 @@ fn delivers_message_with_met_dependencies() {
         [Event::MessageReady {
             message_id: "m1".into(),
             sender_id: "alice".into(),
-            content: b"m1".to_vec()
+            content: b"m1".to_vec(),
+            lamport_timestamp: Some(1000)
         }]
     );
     assert_eq!(bob.history(), ["m1"]);
@@ -130,7 +131,7 @@ fn reports_what_a_buffered_message_waits_on() {
 
     assert!(events.iter().any(|event| matches!(
         event,
-        Event::MessageBuffered { message_id, missing_dependencies, buffered_dependencies }
+        Event::MessageBuffered { message_id, missing_dependencies, buffered_dependencies, .. }
             if message_id == "m3"
                 && ids(missing_dependencies) == ["m1"]
                 && ids(buffered_dependencies) == ["m2"]
@@ -153,8 +154,10 @@ fn reports_a_message_waiting_only_on_buffered_messages() {
 
     assert!(matches!(
         events.as_slice(),
-        [Event::MessageBuffered { message_id, missing_dependencies, buffered_dependencies }]
+        [Event::MessageBuffered { message_id, content, lamport_timestamp, missing_dependencies, buffered_dependencies }]
             if message_id == "m3"
+                && content == b"m3"
+                && *lamport_timestamp == 3000
                 && missing_dependencies.is_empty()
                 && ids(buffered_dependencies) == ["m2"]
     ));
@@ -387,7 +390,8 @@ fn delivers_ephemeral_messages_without_logging() {
         [Event::MessageReady {
             message_id: "e1".into(),
             sender_id: "alice".into(),
-            content: b"hi".to_vec()
+            content: b"hi".to_vec(),
+            lamport_timestamp: None
         }]
     );
     assert!(bob.history().is_empty());
@@ -573,7 +577,8 @@ fn releases_a_message_whose_history_names_the_start_point() {
         [Event::MessageReady {
             message_id: "m2".into(),
             sender_id: "bob".into(),
-            content: b"m2".to_vec()
+            content: b"m2".to_vec(),
+            lamport_timestamp: Some(3000)
         }]
     );
     assert_eq!(carol.history(), ["m2"]);

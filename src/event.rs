@@ -7,6 +7,8 @@ pub enum Event {
         message_id: String,
         sender_id: String,
         content: Vec<u8>,
+        /// `None` for an ephemeral message.
+        lamport_timestamp: Option<u64>,
     },
     MessageAcknowledged {
         message_id: String,
@@ -14,6 +16,8 @@ pub enum Event {
     /// The message waits in the incoming buffer for its causal history to be fulfilled.
     MessageBuffered {
         message_id: String,
+        content: Vec<u8>,
+        lamport_timestamp: u64,
         /// Unseen messages.
         missing_dependencies: Vec<HistoryEntry>,
         /// Arrived, not yet released.

@@ -323,6 +323,8 @@ impl<S: Storage> Channel<S> {
         self.request_repairs(&missing_dependencies, now_ms);
         let mut events = vec![Event::MessageBuffered {
             message_id: delivery.header.message_id.clone(),
+            content: delivery.record.content.clone().unwrap_or_default(),
+            lamport_timestamp: delivery.lamport_timestamp,
             missing_dependencies,
             buffered_dependencies: self.incoming.buffered_dependencies(&delivery.header),
         }];
@@ -371,6 +373,7 @@ impl<S: Storage> Channel<S> {
             message_id,
             sender_id,
             content: delivery.record.content.unwrap_or_default(),
+            lamport_timestamp: Some(delivery.lamport_timestamp),
         }
     }
 
@@ -499,5 +502,6 @@ fn ready_event(record: SDSRecord) -> Event {
         message_id: record.header.message_id,
         sender_id: record.header.sender_id,
         content: record.content.unwrap_or_default(),
+        lamport_timestamp: record.header.lamport_timestamp,
     }
 }
