@@ -21,6 +21,15 @@ fn send(channel: &mut Channel, message_id: &str, now_ms: u64) -> SDSRecord {
     channel.send(message, now_ms).unwrap()
 }
 
+fn send_hinted(channel: &mut Channel, message_id: &str, now_ms: u64) -> SDSRecord {
+    let message = OutgoingMessage {
+        message_id: message_id.into(),
+        content: message_id.as_bytes().to_vec(),
+        retrieval_hint: Some(message_id.as_bytes().to_vec()),
+    };
+    channel.send(message, now_ms).unwrap()
+}
+
 fn rng() -> StdRng {
     StdRng::seed_from_u64(7)
 }
@@ -39,6 +48,16 @@ fn ids(entries: &[HistoryEntry]) -> Vec<&str> {
     entries
         .iter()
         .map(|entry| entry.message_id.as_str())
+        .collect()
+}
+
+fn retrieved(events: &[Event]) -> Vec<&str> {
+    events
+        .iter()
+        .flat_map(|event| match event {
+            Event::Retrieve(entries) => ids(entries),
+            _ => Vec::new(),
+        })
         .collect()
 }
 
@@ -355,26 +374,92 @@ fn sync_messages_are_not_logged() {
 }
 
 #[test]
-fn reports_what_a_sync_names_and_this_participant_lacks() {
+fn reports_for_retrieval_what_a_sync_names_and_this_participant_lacks() {
     let mut alice = channel("alice");
     let mut bob = channel("bob");
     let mut carol = channel("carol");
-    carol
-        .receive(send(&mut alice, "m1", 1000), None, 1000)
-        .unwrap();
+    let m1 = send_hinted(&mut alice, "m1", 1000);
+    carol.receive(m1, Some(b"m1".to_vec()), 1000).unwrap();
     let sync = sync_record(&carol.tick(1000 + MINUTE_MS, &mut rng()));
 
-    let events = bob.receive(sync.clone(), None, 1000 + MINUTE_MS).unwrap();
+    let events = bob.receive(sync, None, 1000 + MINUTE_MS).unwrap();
 
-    let [Event::SyncNamesMissing {
-        sync_id,
-        missing_dependencies,
-    }] = events.as_slice()
-    else {
-        panic!("expected one SyncNamesMissing, got {events:?}");
+    let [Event::Retrieve(entries)] = events.as_slice() else {
+        panic!("expected one Retrieve, got {events:?}");
     };
-    assert_eq!(sync_id, &sync.header.message_id);
-    assert_eq!(ids(missing_dependencies), ["m1"]);
+    assert_eq!(ids(entries), ["m1"]);
+    assert_eq!(entries[0].retrieval_hint, Some(b"m1".to_vec()));
+}
+
+#[test]
+fn reports_a_missing_message_for_retrieval_again_after_a_doubling_backoff() {
+    let mut alice = channel("alice");
+    let mut bob = channel("bob");
+    let mut carol = channel("carol");
+    let mut dave = channel("dave");
+    let m1 = send_hinted(&mut alice, "m1", 1000);
+    carol
+        .receive(m1.clone(), Some(b"m1".to_vec()), 1000)
+        .unwrap();
+    dave.receive(m1, Some(b"m1".to_vec()), 1000).unwrap();
+    let now_ms = 1000 + MINUTE_MS;
+    let carol_sync = sync_record(&carol.tick(now_ms, &mut rng()));
+    let dave_sync = sync_record(&dave.tick(now_ms, &mut rng()));
+
+    assert_eq!(
+        retrieved(&bob.receive(carol_sync, None, now_ms).unwrap()),
+        ["m1"]
+    );
+    assert!(retrieved(&bob.receive(dave_sync, None, now_ms).unwrap()).is_empty());
+
+    let backoff_ms = Config::new("bob", CHANNEL_ID).retrieval_backoff_ms;
+    assert!(retrieved(&bob.tick(now_ms + backoff_ms - 1, &mut rng())).is_empty());
+    assert_eq!(
+        retrieved(&bob.tick(now_ms + backoff_ms, &mut rng())),
+        ["m1"]
+    );
+    assert!(retrieved(&bob.tick(now_ms + 3 * backoff_ms - 1, &mut rng())).is_empty());
+    assert_eq!(
+        retrieved(&bob.tick(now_ms + 3 * backoff_ms, &mut rng())),
+        ["m1"]
+    );
+}
+
+#[test]
+fn reports_what_a_buffered_message_waits_on_for_retrieval() {
+    let mut alice = channel("alice");
+    let mut bob = channel("bob");
+    let m1 = send_hinted(&mut alice, "m1", 1000);
+
+    let events = bob
+        .receive(send(&mut alice, "m2", 2000), None, 2000)
+        .unwrap();
+    assert!(matches!(events[0], Event::MessageBuffered { .. }));
+    assert_eq!(retrieved(&events), ["m1"]);
+
+    let events = bob
+        .receive(send(&mut alice, "m3", 3000), None, 3000)
+        .unwrap();
+    assert!(retrieved(&events).is_empty());
+
+    bob.receive(m1, None, 4000).unwrap();
+    assert!(retrieved(&bob.tick(4000 + MINUTE_MS, &mut rng())).is_empty());
+}
+
+#[test]
+fn stops_reporting_for_retrieval_after_the_dependency_timeout() {
+    let mut alice = channel("alice");
+    let mut bob = channel("bob");
+    let mut carol = channel("carol");
+    let m1 = send_hinted(&mut alice, "m1", 1000);
+    carol.receive(m1, Some(b"m1".to_vec()), 1000).unwrap();
+    let sync = sync_record(&carol.tick(1000 + MINUTE_MS, &mut rng()));
+    bob.receive(sync, None, 1000 + MINUTE_MS).unwrap();
+
+    let timeout_ms = Config::new("bob", CHANNEL_ID).dependency_timeout_ms;
+    let events = bob.tick(1000 + MINUTE_MS + timeout_ms, &mut rng());
+
+    assert!(retrieved(&events).is_empty());
 }
 
 #[test]

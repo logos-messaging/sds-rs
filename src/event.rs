@@ -23,12 +23,6 @@ pub enum Event {
         /// Arrived, not yet released.
         buffered_dependencies: Vec<HistoryEntry>,
     },
-    /// A sync names messages that are neither delivered nor buffered here. A sync is never
-    /// buffered, so this is the only report of what it shows missing.
-    SyncNamesMissing {
-        sync_id: String,
-        missing_dependencies: Vec<HistoryEntry>,
-    },
     /// A received message that is neither buffered nor released.
     MessageIgnored {
         message_id: String,
@@ -45,6 +39,10 @@ pub enum Event {
     Resend(SDSRecord),
     Sync(SDSRecord),
     Repair(SDSRecord),
+    /// Missing messages to fetch by their retrieval hint: each is reported when a buffered
+    /// message or a sync first names it, then again after a backoff that doubles, until it arrives
+    /// or the dependency timeout passes.
+    Retrieve(Vec<HistoryEntry>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
